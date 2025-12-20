@@ -9,7 +9,10 @@ FRACTURE Explorer is an interactive tool for visualizing and analyzing the assem
 ## Features
 
 - Data loading from local, remote, or uploaded files
-- Interactive assembly graph visualization
+- Interactive assembly graph visualization with **20+ layout algorithms**
+- **Optimized graph layouts** - Uses igraph (C library) for up to 15x faster rendering
+  - **igraph layouts**: Kamada-Kawai, Fruchterman-Reingold, DrL, LGL, GraphOpt, Davidson-Harel, MDS, and more
+  - **NetworkX layouts**: Traditional Python implementations available for comparison
 - Parameter sweep for optimization of assembly parameters
 - Coverage analysis and visualization
 - Contig exploration with sequence highlighting

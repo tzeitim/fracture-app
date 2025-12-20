@@ -7,8 +7,9 @@ requires-python = ">=3.10"
 dependencies = [
     "anndata>=0.11.1",
     "graphviz>=0.20.3",
+    "igraph>=0.11.0",
     "kaleido>=0.2.1",
-    "matplotlib>=3.7.0", 
+    "matplotlib>=3.7.0",
     "metacells>=0.9.5",
     "networkx>=3.0",
     "numpy>=1.24.0",

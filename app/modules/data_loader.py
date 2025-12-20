@@ -18,8 +18,8 @@ def load_database(database_path):
     # Create a dictionary where keys are the dataset names and values are the file paths
     return {i:ii for i,ii in db.iter_rows()}
 
-def load_data(input_type, file_info, system_prefix=None, remote_path=None, 
-              sample_umis=False, sample_n_umis=100, sample_min_reads=100, provided_umi=None):
+def load_data(input_type, file_info, system_prefix=None, remote_path=None,
+              sample_umis=False, sample_n_umis=100, sample_min_reads=100, sample_max_reads=1000, provided_umi=None):
     """Load data based on input type and parameters"""
     try:
         if input_type == "upload" and file_info is not None:
@@ -45,17 +45,35 @@ def load_data(input_type, file_info, system_prefix=None, remote_path=None,
             if df.shape[0] == 0:
                 return None, f"Provided UMI '{provided_umi.strip()}' not found in dataset"
         elif sample_umis:
-            df = (
+            # First, get unique UMIs that meet the read count criteria
+            available_umis = (
                 pl.scan_parquet(file_path)
                 .filter(pl.col('reads') >= sample_min_reads)
-                .filter(
-                    pl.col('umi').is_in(pl.col('umi').sample(sample_n_umis))
-                )    
+                .filter(pl.col('reads') <= sample_max_reads)
+                .select('umi')
+                .unique()
                 .collect(engine="streaming")
             )
 
-            if df.shape[0] == 0:
-                return None, f"No UMIs found with at least {sample_min_reads} reads"
+            if available_umis.shape[0] == 0:
+                return None, f"No UMIs found with reads between {sample_min_reads} and {sample_max_reads}"
+
+            # Sample only as many UMIs as are available
+            actual_sample_size = min(sample_n_umis, available_umis.shape[0])
+
+            if actual_sample_size < sample_n_umis:
+                import logging
+                logger = logging.getLogger("fracture_app")
+                logger.warning(f"Only {actual_sample_size} UMIs available (requested {sample_n_umis}), sampling all available UMIs")
+
+            sampled_umis = available_umis.sample(n=actual_sample_size)['umi'].to_list()
+
+            # Now get all rows for the sampled UMIs
+            df = (
+                pl.scan_parquet(file_path)
+                .filter(pl.col('umi').is_in(sampled_umis))
+                .collect(engine="streaming")
+            )
         else:
             df = pl.read_parquet(file_path)
 

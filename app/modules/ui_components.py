@@ -27,6 +27,7 @@ def create_data_input_sidebar(db=None, system_prefixes=None, provided_umi_defaul
                 value=True
                 ),
             ui.input_numeric("sample_min_reads", "Minimum number of reads per umi", value=100),
+            ui.input_numeric("sample_max_reads", "Maximum number of reads per umi", value=10000),
             ui.div(
                 ui.input_text("provided_umi", "Provided UMI (optional)", value=provided_umi_default, placeholder="Enter specific UMI to load"),
                 ui.input_action_button(
@@ -41,7 +42,7 @@ def create_data_input_sidebar(db=None, system_prefixes=None, provided_umi_defaul
             ui.input_checkbox(
                 "enable_coverage_plot",
                 "Enable Coverage Plot",
-                value=True
+                value=False
                 ),
             ui.div(
                 ui.input_text(
@@ -192,15 +193,31 @@ def create_graph_source_controls():
             "layout_algorithm",
             "Layout Algorithm:",
             choices={
-                "kamada_kawai": "Kamada-Kawai (Best quality - Recommended)",
-                "fruchterman_reingold": "Fruchterman-Reingold (Balanced)",
-                "spectral": "Spectral (Fast for large graphs)",
-                "spring": "Spring (High quality, slow)",
-                "circular": "Circular (Very fast)",
-                "shell": "Shell (Fast, concentric)",
-                "random": "Random (Fastest)"
+                # igraph layouts (Fast, C implementation)
+                "igraph_kamada_kawai": "⚡ igraph: Kamada-Kawai (Best quality - Fast)",
+                "igraph_fruchterman_reingold": "⚡ igraph: Fruchterman-Reingold (Balanced - Fast)",
+                "igraph_drl": "⚡ igraph: DrL (Large graphs - Very fast)",
+                "igraph_lgl": "⚡ igraph: LGL (Large graphs - Very fast)",
+                "igraph_graphopt": "⚡ igraph: GraphOpt (Energy-based)",
+                "igraph_davidson_harel": "⚡ igraph: Davidson-Harel (Quality)",
+                "igraph_mds": "⚡ igraph: MDS (Multidimensional scaling)",
+                "igraph_sugiyama": "⚡ igraph: Sugiyama (Hierarchical/DAG)",
+                "igraph_reingold_tilford": "⚡ igraph: Reingold-Tilford (Tree)",
+                "igraph_reingold_tilford_circular": "⚡ igraph: RT Circular (Tree)",
+                "igraph_circle": "⚡ igraph: Circle (Very fast)",
+                "igraph_star": "⚡ igraph: Star (Very fast)",
+                "igraph_grid": "⚡ igraph: Grid (Very fast)",
+                "igraph_random": "⚡ igraph: Random (Fastest)",
+                # NetworkX layouts (Python, slower but familiar)
+                "nx_kamada_kawai": "NetworkX: Kamada-Kawai (Slow)",
+                "nx_fruchterman_reingold": "NetworkX: Fruchterman-Reingold",
+                "nx_spring": "NetworkX: Spring (High quality, slow)",
+                "nx_spectral": "NetworkX: Spectral",
+                "nx_circular": "NetworkX: Circular",
+                "nx_shell": "NetworkX: Shell",
+                "nx_random": "NetworkX: Random"
             },
-            selected="kamada_kawai"
+            selected="igraph_kamada_kawai"
         ),
         
         # Show assembly controls when "assembly" is selected

@@ -374,28 +374,113 @@ def update_figure_layout(fig, dark_mode, node_x, node_y):
     )
 
 def get_layout_algorithm(algorithm_name, graph, spring_args, weighted=False):
-    """Get the appropriate layout function based on algorithm name"""
+    """Get the appropriate layout function based on algorithm name
+
+    Supports both igraph (fast, C implementation) and NetworkX (Python) layouts.
+    Algorithm names with 'igraph_' prefix use igraph, 'nx_' prefix use NetworkX.
+    """
     import networkx as nx
-    
-    if algorithm_name == "fruchterman_reingold":
+    import logging
+    logger = logging.getLogger("fracture_app")
+
+    # Determine if using igraph or NetworkX
+    use_igraph = algorithm_name.startswith('igraph_')
+    use_nx = algorithm_name.startswith('nx_')
+
+    # Extract the actual algorithm name
+    if use_igraph:
+        algo = algorithm_name.replace('igraph_', '')
+    elif use_nx:
+        algo = algorithm_name.replace('nx_', '')
+    else:
+        # Backwards compatibility: old names default to igraph if available
+        algo = algorithm_name
+        use_igraph = algorithm_name in ['kamada_kawai', 'fruchterman_reingold', 'drl', 'lgl']
+
+    # Try igraph if requested or for backwards compatibility
+    if use_igraph:
+        try:
+            import igraph as ig
+
+            # Convert NetworkX graph to igraph
+            node_list = list(graph.nodes())
+
+            # Safety check: igraph can crash with very small graphs
+            if len(node_list) < 2:
+                logger.warning(f"Graph too small for igraph ({len(node_list)} nodes), using NetworkX")
+                raise ValueError("Graph too small for igraph")
+
+            node_to_idx = {node: idx for idx, node in enumerate(node_list)}
+            edges = [(node_to_idx[u], node_to_idx[v]) for u, v in graph.edges()]
+
+            # Create igraph Graph
+            g_ig = ig.Graph(n=len(node_list), edges=edges, directed=graph.is_directed())
+
+            # Get weights if weighted layout is requested
+            if weighted and graph.number_of_edges() > 0:
+                try:
+                    weights = [graph[u][v].get('weight', 1.0) for u, v in graph.edges()]
+                    g_ig.es['weight'] = weights
+                except:
+                    pass
+
+            # Call the appropriate igraph layout method
+            logger.info(f"Using igraph layout: {algo} ({len(node_list)} nodes)")
+
+            layout_method = getattr(g_ig, f'layout_{algo}', None)
+            if layout_method is None:
+                raise AttributeError(f"igraph layout '{algo}' not found")
+
+            # Call layout with appropriate parameters
+            if algo == 'fruchterman_reingold':
+                niter = spring_args.get('iterations', 500)
+                layout = layout_method(niter=niter)
+            elif algo in ['reingold_tilford', 'reingold_tilford_circular', 'sugiyama']:
+                # These require tree/DAG structure, use default params
+                try:
+                    layout = layout_method()
+                except:
+                    logger.warning(f"{algo} requires tree/DAG structure, falling back")
+                    layout = g_ig.layout_kamada_kawai()
+            else:
+                layout = layout_method()
+
+            # Convert back to NetworkX format with scaling
+            scale = spring_args.get('scale', 2.0)
+            pos = {node_list[i]: (coord[0] * scale, coord[1] * scale)
+                   for i, coord in enumerate(layout.coords)}
+
+            logger.info(f"igraph layout completed successfully")
+            return pos
+
+        except ImportError:
+            logger.warning(f"igraph not available, falling back to NetworkX")
+        except Exception as e:
+            logger.warning(f"igraph layout failed ({e}), falling back to NetworkX")
+
+    # NetworkX implementations
+    logger.info(f"Using NetworkX layout: {algo}")
+
+    if algo == "fruchterman_reingold":
         return nx.fruchterman_reingold_layout(graph, k=spring_args.get('k'), iterations=spring_args.get('iterations', 50), seed=42)
-    elif algorithm_name == "spectral":
+    elif algo == "spectral":
         return nx.spectral_layout(graph, scale=spring_args.get('scale', 2.0))
-    elif algorithm_name == "random":
+    elif algo == "random":
         return nx.random_layout(graph, seed=42)
-    elif algorithm_name == "circular":
+    elif algo == "circular" or algo == "circle":
         return nx.circular_layout(graph, scale=spring_args.get('scale', 2.0))
-    elif algorithm_name == "shell":
+    elif algo == "shell":
         return nx.shell_layout(graph, scale=spring_args.get('scale', 2.0))
-    elif algorithm_name == "spring":
+    elif algo == "spring":
         if weighted:
             return nx.spring_layout(graph, weight='weight', **spring_args, seed=42)
         else:
             return nx.spring_layout(graph, **spring_args, seed=42)
-    elif algorithm_name == "kamada_kawai":
+    elif algo == "kamada_kawai":
         return nx.kamada_kawai_layout(graph.to_undirected(), scale=spring_args.get('scale', 2.0))
     else:
         # Default fallback
+        logger.warning(f"Unknown algorithm '{algo}', using fruchterman_reingold")
         return nx.fruchterman_reingold_layout(graph, k=spring_args.get('k'), iterations=spring_args.get('iterations', 50), seed=42)
 
 def create_graph_plot(dot_path, dark_mode=True, line_shape='linear', graph_type='compressed',
@@ -785,7 +870,7 @@ def create_coverage_distribution_plot(df):
     fig.update_layout(
         **DARK_TEMPLATE['layout'],
         xaxis_type="log",
-        yaxis_type="log", 
+        yaxis_type="log",
         xaxis_title="Fraction of UMIs",
         yaxis_title="Number of Reads",
         title="Reads per UMI Distribution (Complementary CDF)"

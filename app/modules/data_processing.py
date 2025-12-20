@@ -28,35 +28,35 @@ def compute_coverage(df, umi, ref_str, max_range=None):
     """Compute coverage of reads for a UMI"""
     try:
         logger.debug(f"compute_coverage called with umi={umi}, ref_str_len={len(ref_str)}")
-        
+
         # Check if UMI exists in data
         available_umis = df.select('umi').unique().to_series().to_list()
         if umi not in available_umis:
             raise ValueError(f"UMI '{umi}' not found in data. Available UMIs: {len(available_umis)}")
-            
+
         filtered_df = (
             df
             .filter(pl.col('umi') == umi)
             .with_columns(intbc=pl.lit('in'))  # dummy intbc field needed for alignment
         )
-        
+
         logger.debug(f"Filtered data has {len(filtered_df)} rows for UMI {umi}")
-        
+
         if len(filtered_df) == 0:
             raise ValueError(f"No data found for UMI '{umi}' after filtering")
-            
+
         # Check required columns
         required_cols = ['umi', 'r2_seq', 'intbc']  # assuming r2_seq is the sequence column
         missing_cols = [col for col in required_cols if col not in filtered_df.columns]
         if missing_cols:
             raise ValueError(f"Missing required columns: {missing_cols}. Available: {filtered_df.columns}")
-        
+
         logger.debug(f"Calling al.compute_coverage with max_range={max_range or len(ref_str)}")
         result = al.compute_coverage(filtered_df, ref_str, max_range=max_range or len(ref_str))
-        
+
         logger.debug(f"Coverage computation successful, result shape: {result.shape}")
         return result
-        
+
     except Exception as e:
         logger.error(f"Error in compute_coverage: {str(e)}")
         import traceback

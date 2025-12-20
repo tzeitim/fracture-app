@@ -1,18 +1,29 @@
+# CRITICAL: Set threading environment variables BEFORE any imports
+# This must be done before numpy, pandas, plotly, etc. are imported
+# to prevent race conditions and segmentation faults
+import os
+os.environ['NUMEXPR_MAX_THREADS'] = '4'
+os.environ['OMP_NUM_THREADS'] = '4'
+os.environ['MKL_NUM_THREADS'] = '4'
+os.environ['OPENBLAS_NUM_THREADS'] = '4'
+
+from pathlib import Path
+
+# Now safe to set up paths
+app_dir = Path(__file__).parent
+www_dir = app_dir / "www"
+os.environ["SHINY_MOUNT_DIRECTORIES"] = f"/:{www_dir}"
+
+# Import libraries (threading limits already set)
 from shiny import App, render, ui, reactive
 from shinywidgets import output_widget, render_widget
 import shinyswatch
 import polars as pl
-import os
-from pathlib import Path
 import plotly.graph_objects as go
 import plotly.express as px
 import matplotlib
 import pandas as pd
 import logging
-
-app_dir = Path(__file__).parent
-www_dir = app_dir / "www"
-os.environ["SHINY_MOUNT_DIRECTORIES"] = f"/:{www_dir}"
 
 # Initialize matplotlib
 matplotlib.use("agg")
@@ -25,20 +36,14 @@ from modules.config import SYSTEM_PREFIXES, DARK_TEMPLATE, LATTE_TEMPLATE, MOCHA
 from modules.data_loader import load_database, load_data
 from modules.data_processing import get_umis, get_selected_umi_stats, compute_coverage, assemble_umi, sweep_assembly_params
 from modules.visualization import (
-    format_top_contigs_table, create_graph_plot, create_coverage_distribution_plot, 
+    format_top_contigs_table, create_graph_plot, create_coverage_distribution_plot,
     create_reads_per_umi_plot
 )
 from modules.ui_components import (
-    create_data_input_sidebar, create_assembly_controls, 
-    create_graph_source_controls, create_graph_controls, 
+    create_data_input_sidebar, create_assembly_controls,
+    create_graph_source_controls, create_graph_controls,
     create_parameter_sweep_controls, create_theme_controls
 )
-
-
-
-
-os.environ['NUMEXPR_MAX_THREADS'] = '4'
-os.environ['OMP_NUM_THREADS'] = '4'
 
 # Configure polars for pretty printing
 pl.Config().set_fmt_str_lengths(666)
@@ -275,28 +280,111 @@ def server(input, output, session):
         return True
     
     def get_layout_algorithm(algorithm_name, graph, spring_args, weighted=False):
-        """Get the appropriate layout function based on algorithm name"""
+        """Get the appropriate layout function based on algorithm name
+
+        Supports both igraph (fast, C implementation) and NetworkX (Python) layouts.
+        Algorithm names with 'igraph_' prefix use igraph, 'nx_' prefix use NetworkX.
+        """
         import networkx as nx
-        
-        if algorithm_name == "fruchterman_reingold":
+
+        # Determine if using igraph or NetworkX
+        use_igraph = algorithm_name.startswith('igraph_')
+        use_nx = algorithm_name.startswith('nx_')
+
+        # Extract the actual algorithm name
+        if use_igraph:
+            algo = algorithm_name.replace('igraph_', '')
+        elif use_nx:
+            algo = algorithm_name.replace('nx_', '')
+        else:
+            # Backwards compatibility: old names default to igraph if available
+            algo = algorithm_name
+            use_igraph = algorithm_name in ['kamada_kawai', 'fruchterman_reingold', 'drl', 'lgl']
+
+        # Try igraph if requested or for backwards compatibility
+        if use_igraph:
+            try:
+                import igraph as ig
+
+                # Convert NetworkX graph to igraph
+                node_list = list(graph.nodes())
+
+                # Safety check: igraph can crash with very small graphs
+                if len(node_list) < 2:
+                    logger.warning(f"Graph too small for igraph ({len(node_list)} nodes), using NetworkX")
+                    raise ValueError("Graph too small for igraph")
+
+                node_to_idx = {node: idx for idx, node in enumerate(node_list)}
+                edges = [(node_to_idx[u], node_to_idx[v]) for u, v in graph.edges()]
+
+                # Create igraph Graph
+                g_ig = ig.Graph(n=len(node_list), edges=edges, directed=graph.is_directed())
+
+                # Get weights if weighted layout is requested
+                if weighted and graph.number_of_edges() > 0:
+                    try:
+                        weights = [graph[u][v].get('weight', 1.0) for u, v in graph.edges()]
+                        g_ig.es['weight'] = weights
+                    except:
+                        pass
+
+                # Call the appropriate igraph layout method
+                logger.info(f"Using igraph layout: {algo} (static) ({len(node_list)} nodes)")
+
+                layout_method = getattr(g_ig, f'layout_{algo}', None)
+                if layout_method is None:
+                    raise AttributeError(f"igraph layout '{algo}' not found")
+
+                # Call layout with appropriate parameters
+                if algo == 'fruchterman_reingold':
+                    niter = spring_args.get('iterations', 500)
+                    layout = layout_method(niter=niter)
+                elif algo in ['reingold_tilford', 'reingold_tilford_circular', 'sugiyama']:
+                    # These require tree/DAG structure, use default params
+                    try:
+                        layout = layout_method()
+                    except:
+                        logger.warning(f"{algo} requires tree/DAG structure, falling back")
+                        layout = g_ig.layout_kamada_kawai()
+                else:
+                    layout = layout_method()
+
+                # Convert back to NetworkX format with scaling
+                scale = spring_args.get('scale', 2.0)
+                pos = {node_list[i]: (coord[0] * scale, coord[1] * scale)
+                       for i, coord in enumerate(layout.coords)}
+
+                logger.info(f"igraph layout completed successfully (static)")
+                return pos
+
+            except ImportError:
+                logger.warning(f"igraph not available, falling back to NetworkX")
+            except Exception as e:
+                logger.warning(f"igraph layout failed ({e}), falling back to NetworkX")
+
+        # NetworkX implementations
+        logger.info(f"Using NetworkX layout: {algo} (static)")
+
+        if algo == "fruchterman_reingold":
             return nx.fruchterman_reingold_layout(graph, k=spring_args.get('k'), iterations=spring_args.get('iterations', 50), seed=42)
-        elif algorithm_name == "spectral":
+        elif algo == "spectral":
             return nx.spectral_layout(graph, scale=spring_args.get('scale', 2.0))
-        elif algorithm_name == "random":
+        elif algo == "random":
             return nx.random_layout(graph, seed=42)
-        elif algorithm_name == "circular":
+        elif algo == "circular" or algo == "circle":
             return nx.circular_layout(graph, scale=spring_args.get('scale', 2.0))
-        elif algorithm_name == "shell":
+        elif algo == "shell":
             return nx.shell_layout(graph, scale=spring_args.get('scale', 2.0))
-        elif algorithm_name == "spring":
+        elif algo == "spring":
             if weighted:
                 return nx.spring_layout(graph, weight='weight', **spring_args, seed=42)
             else:
                 return nx.spring_layout(graph, **spring_args, seed=42)
-        elif algorithm_name == "kamada_kawai":
+        elif algo == "kamada_kawai":
             return nx.kamada_kawai_layout(graph.to_undirected(), scale=spring_args.get('scale', 2.0))
         else:
             # Default fallback
+            logger.warning(f"Unknown algorithm '{algo}', using fruchterman_reingold")
             return nx.fruchterman_reingold_layout(graph, k=spring_args.get('k'), iterations=spring_args.get('iterations', 50), seed=42)
     
     # Unified graph state
@@ -878,7 +966,7 @@ def server(input, output, session):
             """)
 
     @reactive.Effect
-    @reactive.event(input.parquet_file_local, input.parquet_file, input.remote_path, input.input_type, input.system_prefix, input.sample_n_umis, input.sample_min_reads, input.sample_umis, input.provided_umi)
+    @reactive.event(input.parquet_file_local, input.parquet_file, input.remote_path, input.input_type, input.system_prefix, input.sample_n_umis, input.sample_min_reads, input.sample_max_reads, input.sample_umis, input.provided_umi)
     def load_dataset():
         with reactive.isolate():
             data.set(None)
@@ -911,6 +999,7 @@ def server(input, output, session):
                 sample_umis=input.sample_umis(),
                 sample_n_umis=input.sample_n_umis(),
                 sample_min_reads=input.sample_min_reads(),
+                sample_max_reads=input.sample_max_reads(),
                 provided_umi=input.provided_umi()
             )
             
@@ -971,14 +1060,14 @@ def server(input, output, session):
         return str(data().select('umi').n_unique())
 
     @output
-    @render.text 
+    @render.text
     def median_reads():
         if data() is None:
             return "No data"
         return str(data().group_by('umi').len().get_column('len').median())
 
     @output
-    @render.text 
+    @render.text
     def read_length():
         if data() is None:
             return "No data"
@@ -1381,7 +1470,27 @@ def server(input, output, session):
             logger.debug(f"Computing coverage for UMI {input.umi()}")
             result = compute_coverage(data(), input.umi(), ref_str)
             logger.debug(f"Coverage computation completed, result shape: {result.shape}")
-            
+
+            # Check if result is empty (happens with very small datasets)
+            if result.shape[0] == 0 or len(result) == 0:
+                logger.warning("Coverage computation returned empty result (dataset too small)")
+                empty_fig = go.Figure(layout=current_template()['layout'])
+                empty_fig.update_layout(
+                    height=500,
+                    autosize=True,
+                    title=f"Coverage of raw reads (insufficient data)",
+                    annotations=[dict(
+                        text="Insufficient data for coverage plot<br>(need at least 5 reads)",
+                        xref="paper",
+                        yref="paper",
+                        x=0.5,
+                        y=0.5,
+                        showarrow=False,
+                        font=dict(color='#ff9800', size=14)
+                    )]
+                )
+                return empty_fig
+
             # Create plot
             fig = px.line(
                     result,
@@ -2174,7 +2283,7 @@ def get_central_graph_path():
 @reactive.Effect
 def heartbeat():
     """Send periodic heartbeat to keep connection alive"""
-    reactive.invalidate_later(60)  # Trigger every 60 seconds
+    reactive.invalidate_later(15)  # Trigger every 15 seconds (more aggressive)
     # This effect runs silently in background to keep session active
 
 app = App(app_ui, server)
