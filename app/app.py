@@ -72,6 +72,12 @@ except Exception as e:
 
 # Define the UI
 app_ui = ui.page_fluid(
+    ui.tags.head(
+        ui.tags.link(
+            rel="icon",
+            href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦴</text></svg>"
+        )
+    ),
     ui.tags.style("""
     #shiny-notification-panel {
         position: fixed;
@@ -80,7 +86,7 @@ app_ui = ui.page_fluid(
         z-index: 1050; /* Ensure it appears on top */
     }
     """),
-    
+
     ui.h2("FRACTURE Explorer"),
     ui.output_ui("top_contigs"),
     ui.output_ui("path_results_output"),
@@ -196,6 +202,7 @@ app_ui = ui.page_fluid(
         )
     ),
     ui.output_ui("theme_css"),
+    title="🦴 FRACTURE Explorer",
     theme=shinyswatch.theme.slate(),
 )
 
