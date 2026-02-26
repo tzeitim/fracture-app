@@ -1487,7 +1487,7 @@ def server(input, output, session):
                     autosize=True,
                     title=f"Coverage of raw reads (insufficient data)",
                     annotations=[dict(
-                        text="Insufficient data for coverage plot<br>(need at least 5 reads)",
+                        text="Insufficient data for coverage plot<br>(need at least 100 reads per UMI)",
                         xref="paper",
                         yref="paper",
                         x=0.5,

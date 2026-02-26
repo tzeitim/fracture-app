@@ -45,6 +45,15 @@ def compute_coverage(df, umi, ref_str, max_range=None):
         if len(filtered_df) == 0:
             raise ValueError(f"No data found for UMI '{umi}' after filtering")
 
+        # Guard against pyseq_align SmithWaterman bug: destructor crashes when
+        # object is created but never used. ogtk's return_aligned_alleles has
+        # min_group_size=100 default - if we have fewer rows, it returns early
+        # without using SmithWaterman, causing segfault on exit.
+        MIN_READS_FOR_COVERAGE = 100
+        if len(filtered_df) < MIN_READS_FOR_COVERAGE:
+            logger.warning(f"UMI '{umi}' has {len(filtered_df)} reads, need at least {MIN_READS_FOR_COVERAGE} for coverage plot")
+            return pl.DataFrame({'covered_positions': [], 'coverage': []}, schema={'covered_positions': pl.Int64, 'coverage': pl.Int64})
+
         # Check required columns
         required_cols = ['umi', 'r2_seq', 'intbc']  # assuming r2_seq is the sequence column
         missing_cols = [col for col in required_cols if col not in filtered_df.columns]
